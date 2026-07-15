@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EDGE IPS | Command Center</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = { darkMode: 'class' }
+    </script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <style>
+        body { font-family: 'Courier New', Courier, monospace; transition: background-color 0.3s; }
+        .dark .leaflet-layer, .dark .leaflet-control-zoom-in, .dark .leaflet-control-zoom-out, .dark .leaflet-control-attribution { filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%); }
+    </style>
+</head>
+<body class="bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-100 p-4 md:p-6">
+
+    <div class="flex flex-col md:flex-row justify-between items-center mb-6 border-b border-slate-300 dark:border-slate-700 pb-4 gap-4">
+        <div class="text-center md:text-left">
+            <h1 class="text-3xl font-bold text-emerald-600 dark:text-emerald-400">🛡️ ADAPTIVE EDGE IPS</h1>
+            <p class="text-slate-500 dark:text-slate-400 text-sm">Machine Learning Intrusion Prevention System</p>
+        </div>
+        
+        <div class="flex items-center gap-4 bg-white dark:bg-slate-800 p-3 rounded-lg shadow border border-slate-200 dark:border-slate-700">
+            <button onclick="toggleTheme()" class="flex items-center justify-center w-12 h-12 bg-slate-200 dark:bg-slate-700 rounded-full hover:bg-slate-300 dark:hover:bg-slate-600 transition shadow-sm border border-slate-300 dark:border-slate-500">
+                <span id="theme-icon" class="text-2xl">🌙</span>
+            </button>
+
+            <div class="text-center px-4 hidden sm:block border-x border-slate-300 dark:border-slate-600">
+                <span class="px-3 py-1 bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-300 rounded-full text-sm font-bold animate-pulse inline-block mb-1">Monitoring Active</span>
+                <div class="text-xs text-slate-500 dark:text-slate-400">
+                    CPU: <span id="cpu-load" class="font-bold text-slate-800 dark:text-white">0%</span> | RAM: <span id="ram-load" class="font-bold text-slate-800 dark:text-white">0%</span>
+                </div>
+            </div>
+
+            <a href="/logout" class="flex items-center justify-center px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-bold transition rounded shadow-[0_0_15px_rgba(220,38,38,0.5)]">
+                LOGOUT
+            </a>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+        <div class="bg-white dark:bg-slate-800 p-4 rounded shadow border border-slate-200 dark:border-slate-700">
+            <h2 class="text-lg font-bold mb-2">🧠 AI Confidence Engine</h2>
+            <canvas id="confidenceChart" height="80"></canvas>
+        </div>
+        <div class="bg-white dark:bg-slate-800 p-4 rounded shadow border border-slate-200 dark:border-slate-700">
+            <h2 class="text-lg font-bold mb-2">🔥 Active Network Blocks</h2>
+            <canvas id="blocksChart" height="80"></canvas>
+        </div>
+    </div>
+
+    <div class="bg-white dark:bg-slate-800 p-4 rounded shadow border border-slate-200 dark:border-slate-700 mb-6">
+        <h2 class="text-lg font-bold mb-2 text-red-500">🌍 Live Geo-IP Threat Map</h2>
+        <div id="threatMap" class="w-full h-64 rounded bg-slate-200 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 z-0"></div>
+    </div>
+
+    <div class="bg-white dark:bg-slate-800 p-4 rounded shadow border border-slate-200 dark:border-slate-700">
+        <h2 class="text-lg font-bold text-red-500 mb-4">🚨 THE ACTIVE JAIL (Threat Logs)</h2>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+                <thead>
+                    <tr class="border-b border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400 text-sm">
+                        <th class="p-2">Timestamp</th>
+                        <th class="p-2">Source IP / MAC</th>
+                        <th class="p-2">Threat Detected</th>
+                        <th class="p-2">AI Confidence</th>
+                        <th class="p-2">Mitigation Action</th>
+                        <th class="p-2 text-right">Command</th>
+                    </tr>
+                </thead>
+                <tbody id="logs-table" class="text-sm">
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        function toggleTheme() {
+            const html = document.documentElement;
+            const icon = document.getElementById('theme-icon');
+            if (html.classList.contains('dark')) {
+                html.classList.remove('dark'); icon.innerText = '☀️';
+            } else {
+                html.classList.add('dark'); icon.innerText = '🌙';
+            }
+        }
+
+        const map = L.map('threatMap').setView([-1.2921, 36.8219], 2);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19, attribution: '© OpenStreetMap'
+        }).addTo(map);
+        
+        let plottedIPs = new Set();
+
+        const ctxConf = document.getElementById('confidenceChart').getContext('2d');
+        const ctxBlocks = document.getElementById('blocksChart').getContext('2d');
+
+        Chart.defaults.color = '#8b949e';
+        const confChart = new Chart(ctxConf, {
+            type: 'line',
+            data: { labels: [], datasets: [{ label: 'Threat Confidence (%)', borderColor: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.2)', data: [], fill: true, tension: 0.4 }] },
+            options: { responsive: true, scales: { y: { beginAtZero: true, max: 100 }, x: { display: false } }, plugins: { legend: { display: false } } }
+        });
+
+        const blockChart = new Chart(ctxBlocks, {
+            type: 'bar',
+            data: { labels: [], datasets: [{ label: 'Active Dropped IPs', backgroundColor: '#3b82f6', data: [] }] },
+            options: { responsive: true, scales: { y: { beginAtZero: true, suggestedMax: 5 }, x: { display: false } }, plugins: { legend: { display: false } } }
+        });
+
+        function unbanIP(ipAddress) {
+            if(!confirm(`Are you sure you want to release ${ipAddress} from the jail?`)) return;
+            fetch(`/api/unban/${ipAddress}`, { method: 'POST' })
+                .then(res => res.json())
+                .then(data => { alert(data.message); fetchLogs(); })
+                .catch(err => alert("Error unbanning IP."));
+        }
+
+        async function fetchStatus() {
+            try {
+                const res = await fetch('/api/status');
+                const data = await res.json();
+                document.getElementById('cpu-load').innerText = data.cpu_usage + '%';
+                document.getElementById('ram-load').innerText = data.ram_usage + '%';
+                
+                const now = new Date().toLocaleTimeString();
+                blockChart.data.labels.push(now);
+                blockChart.data.datasets[0].data.push(data.active_blocks);
+                if (blockChart.data.labels.length > 15) { blockChart.data.labels.shift(); blockChart.data.datasets[0].data.shift(); }
+                blockChart.update();
+            } catch (e) { console.log("Status Fetch Error"); }
+        }
+
+        async function fetchLogs() {
+            try {
+                const res = await fetch('/api/logs');
+                const data = await res.json();
+                const table = document.getElementById('logs-table');
+                table.innerHTML = '';
+
+                let latestConfidence = 0;
+
+                data.alerts.forEach(alert => {
+                    const ip = alert[3] ? alert[3] : alert[2];
+                    const isIP = alert[3] !== null && alert[3] !== 'Multiple/Spoofed';
+                    if(latestConfidence === 0) latestConfidence = alert[5];
+
+                    if (isIP && !plottedIPs.has(ip)) {
+                        plottedIPs.add(ip);
+                        if(ip.startsWith("192.168.") || ip.startsWith("10.")) {
+                            let lat = -1.2921 + (Math.random() - 0.5) * 0.1;
+                            let lon = 36.8219 + (Math.random() - 0.5) * 0.1;
+                            L.circleMarker([lat, lon], { color: 'red', radius: 8 }).addTo(map).bindPopup(`<b>LOCAL THREAT:</b> ${ip}<br>${alert[4]}`);
+                        }
+                    }
+
+                    const row = `<tr class="border-b border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition">
+                        <td class="p-2">${alert[1]}</td>
+                        <td class="p-2 font-bold text-amber-600 dark:text-amber-400">${ip}</td>
+                        <td class="p-2 text-red-600 dark:text-red-400">${alert[4]}</td>
+                        <td class="p-2">${alert[5]}%</td>
+                        <td class="p-2 text-emerald-600 dark:text-emerald-400 font-mono">${alert[6]}</td>
+                        <td class="p-2 text-right">
+                            ${isIP ? `<button onclick="unbanIP('${ip}')" class="bg-red-500 hover:bg-red-600 text-white px-3 py-1 rounded text-xs font-bold transition shadow-[0_0_10px_rgba(239,68,68,0.5)]">UNBAN</button>` : `<span class="text-slate-400 text-xs">L2 Block</span>`}
+                        </td>
+                    </tr>`;
+                    table.innerHTML += row;
+                });
+
+                const now = new Date().toLocaleTimeString();
+                confChart.data.labels.push(now);
+                confChart.data.datasets[0].data.push(latestConfidence);
+                if (confChart.data.labels.length > 15) { confChart.data.labels.shift(); confChart.data.datasets[0].data.shift(); }
+                confChart.update();
+
+            } catch (e) { console.log("Log Fetch Error"); }
+        }
+
+        setInterval(fetchStatus, 3000);
+        setInterval(fetchLogs, 3000);
+        fetchStatus(); fetchLogs();
+    </script>
+</body>
+</html>
